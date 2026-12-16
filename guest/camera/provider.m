@@ -449,12 +449,13 @@ static int stop_stream(CFTypeRef stream) {
   state->torchOnDeadlineNs = 0;
   state->torchStatusValid = false;
   state->hasStillOutput = false;
+  // The pump thread owns fd and closes it when it leaves its loop. Shutting the
+  // socket down under the lock wakes a blocked read; closing it here instead
+  // could let start_stream reuse the number before the pump's own close runs,
+  // which would then close the new stream's socket.
+  if (fd >= 0) shutdown(fd, SHUT_RDWR);
   pthread_mutex_unlock(&state->lock);
   if (tfd >= 0) close(tfd);
-  if (fd >= 0) {
-    shutdown(fd, SHUT_RDWR);
-    close(fd);
-  }
   pthread_mutex_lock(&state->lock);
   while (state->pumping &&
          !(state->hasPumpThread && pthread_equal(pthread_self(), state->pumpThread))) {
@@ -581,21 +582,14 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, NSArray *outputs, C
     }
   }
   free(buf);
-  close(fd);
-  int staleControl = -1;
   pthread_mutex_lock(&state->lock);
-  if (state->session == session) {
-    if (state->control) {
-      staleControl = state->control - 1;
-      state->control = 0;
-    }
-    state->hasStillOutput = false;
-  }
+  if (state->control == fd + 1) state->control = 0;
+  if (state->session == session) state->hasStillOutput = false;
   state->hasPumpThread = false;
   state->pumping = false;
   pthread_cond_broadcast(&state->done);
   pthread_mutex_unlock(&state->lock);
-  if (staleControl >= 0) close(staleControl);
+  close(fd);
   fprintf(stderr, "camera-provider stopped after %d frames\n", count);
   CFRelease(stream);
 }
