@@ -1774,12 +1774,12 @@ Sys do_fcntl(const uint64_t* a) {
           if (marked()) len -= suffix;
         }
       }
-      const char* prefix = cmd == 102 ? firmlink_mount(guest) : nullptr;
+      if (len > 1023) len = 1023;
+      guest[len] = '\0';
       // Inside a chroot the name starts at the process's root, not at a volume's.
-      if (path::to_process_name(guest) && strlen(guest) != len) {
-        len = strlen(guest);
-        prefix = nullptr;
-      }
+      const bool inside_root = path::chrooted() && path::to_process_name(guest);
+      if (inside_root) len = strlen(guest);
+      const char* prefix = cmd == 102 && !inside_root ? firmlink_mount(guest) : nullptr;
       if (prefix) {
         size_t offset = strlen(prefix);
         if (len + offset >= 1024) return Sys::fail(d::ENAMETOOLONG_);

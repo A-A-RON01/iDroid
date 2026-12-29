@@ -874,7 +874,11 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
     return Sys::fail(d::EINVAL_);
   path::to_process_name(data + 4);
   // XNU pads the path with NULs to a multiple of 8 bytes (none where its NUL ends one).
-  const size_t at = 4 + ((strlen(data + 4) + 1 + 7) & ~size_t{7});
+  const size_t path_len = strlen(data + 4);
+  const size_t at = 4 + ((path_len + 1 + 7) & ~size_t{7});
+  // A name shortened by to_process_name() leaves the old tail behind it; clear that with
+  // the padding so only the path remains before the arguments.
+  memset(data + 4 + path_len, 0, at - 4 - path_len);
   memcpy(data + at, kept_args, args);
   int32_t argc = static_cast<int32_t>(kept);
   if (!args) {

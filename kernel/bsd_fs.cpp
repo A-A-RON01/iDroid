@@ -1104,7 +1104,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
             parent_ino = bulk->ino;
             record_inode_path(devid, parent_ino, pg, true);
           }
-        } else if (path::resolve(pg, true, ph) == 0) {
+        } else if (path::resolve_real(pg, true, ph) == 0) {
           struct stat pst{};
           if (stat(ph, &pst) == 0) {
             parent_ino = pst.st_ino;
@@ -3857,7 +3857,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         return true;
       }
       const bool sealed = dir_host[0] != 0;
-      if (!sealed && (e = path::resolve(dir_guest, true, dir_host))) { *out = Sys::fail(e); return true; }
+      if (!sealed && (e = path::resolve_real(dir_guest, true, dir_host))) { *out = Sys::fail(e); return true; }
       char ch[path::kMax], cg[path::kMax];
       BulkDirectory bulk{al, sealed ? dir_host : nullptr};
       const size_t hlen = strlen(dir_host);

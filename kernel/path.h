@@ -157,6 +157,10 @@ int chroot(const char* guest);
 // Without a chroot the two are the same.
 int resolve_real(const char* real, bool follow_last, char* host_out, char* guest_out = nullptr);
 bool to_process_name(char* real);
+// Whether chroot(2) has moved this process's root off the guest's own "/", and that root as
+// a real name ("/" until then).
+bool chrooted();
+const char* process_root();
 // As seen through /proc/self/fd, a real name. If supplied, sealed_host receives the
 // canonical host path only for a sealed system entry. Empty otherwise.
 int fd_guest_path(int fd, char* out, char* sealed_host = nullptr);

@@ -578,7 +578,13 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           path::to_process_name(gcwd);
           snprintf(reinterpret_cast<char*>(b + 152), 1024, "%s", gcwd);
           snprintf(reinterpret_cast<char*>(b + 1176 + 152), 1024, "/");
-          fill_stat(b + 1176, path::root());
+          // The root record describes the target's effective root; for this process that
+          // is chroot(2)'s directory, not the guest's own "/".
+          char hroot[path::kMax];
+          if (pid == caller && path::resolve_real(path::process_root(), true, hroot) == 0)
+            fill_stat(b + 1176, hroot);
+          else
+            fill_stat(b + 1176, path::root());
           return copy_out(buf, cap, b, sizeof b);
         }
         case 30: {  // PROC_PIDPLATFORMINFO: the platform the binary was built for

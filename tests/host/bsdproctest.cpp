@@ -104,6 +104,7 @@ int resolve(const char* p, bool, char* out, char*, const char*, bool) {
 }
 int resolve_real(const char* p, bool follow, char* out, char*) { return resolve(p, follow, out, nullptr, nullptr, false); }
 bool to_process_name(char*) { return true; }
+const char* process_root() { return "/"; }
 }  // namespace path
 
 namespace proc {

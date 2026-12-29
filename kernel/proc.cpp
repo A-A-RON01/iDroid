@@ -4207,8 +4207,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   if (spawn_proc_type) g_proc_type = spawn_proc_type;
   trap::close_exec_pipes();
   trap::necp_reset(trap::NecpReset::Exec);
-  // (A child's own was set as it was made.)
-  exec_image_impl(gpath, gpath, argv, envp, setexec, setexec && own_responsibility);
+  // (A child's own was set as it was made.) The image is the canonical name the checks above
+  // read; gpath stays the invoked name the child sees.
+  exec_image_impl(canonical, gpath, argv, envp, setexec, setexec && own_responsibility);
 }
 
 // fork(): the child is a copy of this process (the host's fork) with only the calling

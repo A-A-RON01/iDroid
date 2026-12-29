@@ -104,9 +104,11 @@ extern "C" bool __wrap__ZN6idroid9diskimage9plan_execEPKcPKS2_RNS0_11ExecRequest
 
 int main() {
   start("chroottest");
-  for (const char* d : {"/jail", "/jail/bin", "/jail/in", "/out", "/System", "/System/Library", "/System/Library/Fonts"})
+  for (const char* d : {"/jail", "/jail/bin", "/jail/in", "/jail/in/bulk", "/out", "/System", "/System/Library", "/System/Library/Fonts"})
     dir(d);
   file("/jail/in/file", "in", 0644);
+  file("/jail/in/unlinked", "u", 0644);
+  file("/jail/in/bulk/child", "c", 0644);
   file("/out/file", "out", 0644);
   file("/out/tool", "tool", 0755);
   file("/jail/bin/tool", "tool", 0755);
@@ -132,11 +134,56 @@ int main() {
     full_path("the full path by name", "/in/file", -1, "/in/file");
     full_path("the full path by descriptor", nullptr, fd, "/in/file");
 
+    // An unlinked open file: the name is the process's, without the host's deletion marker.
+    {
+      const int ufd = open_is("a file to unlink", kCwd, "/in/unlinked", "/jail/in/unlinked");
+      unlink(host("/jail/in/unlinked").c_str());
+      fd_name("an unlinked file's name", ufd, "/in/unlinked");
+      close(ufd);
+    }
+
+    // Bulk enumeration looks up each entry under the directory itself, not under a second
+    // copy of the root, and reports the directory's actual parent inode.
+    {
+      const int dirfd = open_is("a directory to list", kCwd, "/in/bulk", "/jail/in/bulk");
+      const uint32_t list[6] = {5, 0x84000001u, 0, 0, 0, 0};  // RETURNED | NAME | PARENTID
+      memcpy(reinterpret_cast<void*>(g_page + 0x2000), list, sizeof list);
+      memset(reinterpret_cast<void*>(g_page + 0x1000), 0, 0x800);
+      expect("bulk entries",
+             result(call(B_getattrlistbulk, static_cast<uint64_t>(dirfd), g_page + 0x2000, g_page + 0x1000, 0x800, 0)), 1);
+      struct stat parent{};
+      stat(host("/jail/in/bulk").c_str(), &parent);
+      const uint8_t* rec = reinterpret_cast<const uint8_t*>(g_page + 0x1000);
+      uint64_t parent_ino = 0;
+      memcpy(&parent_ino, rec + 32, 8);
+      expect("the parent inode of a listed entry", parent_ino == static_cast<uint64_t>(parent.st_ino), 1);
+      int32_t at = 0;
+      memcpy(&at, rec + 24, sizeof at);
+      expect_text("the name of a listed entry", reinterpret_cast<const char*>(rec + 24 + at), "child");
+      close(dirfd);
+    }
+
     expect("fchdir", result(call(B_fchdir, static_cast<uint64_t>(in))), 0);
     open_is("a relative name", kCwd, "file", "/jail/in/file");
     expect_text("the working directory", path::process_cwd(), "/jail/in");
     expect("chdir", result(call(B_chdir, name("/"))), 0);
     open_is("a relative name from the root", kCwd, "in/file", "/jail/in/file");
+
+    // At the new root the working directory and the root record are the same directory.
+    {
+      memset(reinterpret_cast<void*>(g_page + 0x1000), 0, 1176 * 2);
+      const trap::Sys r = call(B_proc_info, 2, static_cast<uint64_t>(proc::self_pid()), 9, 0, g_page + 0x1000, 1176 * 2);
+      expect("vnodepathinfo", result(r), 1176 * 2);
+      const uint8_t* b = reinterpret_cast<const uint8_t*>(g_page + 0x1000);
+      struct stat jail{};
+      stat(host("/jail").c_str(), &jail);
+      uint64_t cwd_ino = 0, root_ino = 0;
+      memcpy(&cwd_ino, b + 8, 8);
+      memcpy(&root_ino, b + 1176 + 8, 8);
+      expect("the cwd and root inodes agree", cwd_ino == static_cast<uint64_t>(jail.st_ino) && root_ino == cwd_ino, 1);
+      expect_text("the cwd's name at the root", reinterpret_cast<const char*>(b + 152), "/");
+      expect_text("the root's name", reinterpret_cast<const char*>(b + 1176 + 152), "/");
+    }
   });
 
   // A sealed system directory's name is taken from its descriptor as it is.
@@ -167,6 +214,21 @@ int main() {
     expect("posix_spawn of a script",
            result(call(B_posix_spawn, g_page + 0x2000, name("/bin/script"), 0, g_page + 0x3000, g_page + 0x3000)),
            -darwin::EACCES_);
+    // A program that exists: spawn hands exec the canonical name it validated, not the
+    // invoked name, which here would be looked up outside the root. SETEXEC runs the spawn
+    // in this process, as there is no child to wait for in the test.
+    uint16_t* attr = reinterpret_cast<uint16_t*>(g_page + 0x2800);
+    *attr = 0x40;  // POSIX_SPAWN_SETEXEC
+    uint64_t* desc = reinterpret_cast<uint64_t*>(g_page + 0x2000);
+    memset(desc, 0, 64);
+    desc[0] = 256;
+    desc[1] = g_page + 0x2800;
+    auto* argv = reinterpret_cast<uint64_t*>(g_page + 0x3000);
+    argv[0] = put_text(g_page + 0x3800, "tool");
+    argv[1] = 0;
+    g_image = "/jail/bin/tool";
+    expect("posix_spawn came back",
+           result(call(B_posix_spawn, g_page + 0x2000, name("/bin/tool"), 0, g_page + 0x3000, g_page + 0x3008)), 0);
   });
   return finish();
 }

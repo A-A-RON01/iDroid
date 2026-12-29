@@ -302,7 +302,7 @@ static bool direct_lookup(const char* path, size_t n, bool follow_last, char* ho
 
 static int resolve_impl(const char* guest, bool follow_last, char* host_out, char* guest_out,
                         const char* base, bool no_link_anywhere,
-                        struct stat* st_out, bool* have_st) {
+                        struct stat* st_out, bool* have_st, const std::string* croot) {
   if (have_st) *have_st = false;
   if (!guest) return darwin::EFAULT_;
   // pending: the rest of the path still to walk; out: the resolved guest prefix.
@@ -312,7 +312,6 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (plen == 0) return darwin::ENOENT_;
   memcpy(pending, guest, plen);
   pending[plen] = 0;
-  const std::string* const croot = g_chroot.load(std::memory_order_acquire);
   if (g_direct_lookup && !no_link_anywhere && !croot &&
       direct_lookup(pending, plen, follow_last, tmp, st_out, have_st)) {
     if (guest_out) memcpy(guest_out, pending, plen + 1);
@@ -514,10 +513,11 @@ int fd_guest_path(int fd, char* out, char* sealed_host) {
 }
 
 int resolve_real(const char* real, bool follow_last, char* host_out, char* guest_out) {
-  if (!real || real[0] != '/' || !g_chroot.load(std::memory_order_acquire))
-    return resolve(real, follow_last, host_out, guest_out);
+  const std::string* const croot = g_chroot.load(std::memory_order_acquire);
+  if (!real || real[0] != '/' || !croot)
+    return resolve_impl(real, follow_last, host_out, guest_out, nullptr, false, nullptr, nullptr, croot);
   while (*real == '/') ++real;
-  return resolve(*real ? real : ".", follow_last, host_out, guest_out, "/");
+  return resolve_impl(*real ? real : ".", follow_last, host_out, guest_out, "/", false, nullptr, nullptr, croot);
 }
 
 bool to_process_name(char* real) {
@@ -528,6 +528,13 @@ bool to_process_name(char* real) {
   if (real[n]) memmove(real, real + n, strlen(real + n) + 1);
   else strcpy(real, "/");
   return true;
+}
+
+bool chrooted() { return g_chroot.load(std::memory_order_acquire) != nullptr; }
+
+const char* process_root() {
+  const std::string* const croot = g_chroot.load(std::memory_order_acquire);
+  return croot ? croot->c_str() : "/";
 }
 
 static int set_cwd(const char* resolved, const struct stat& st, bool thread) {
@@ -556,7 +563,8 @@ int chdir(const char* guest, bool thread) {
   char host[kMax], resolved[kMax];
   struct stat st;
   bool have_st;
-  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st)) return e;
+  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st,
+                           g_chroot.load(std::memory_order_acquire))) return e;
   if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
   return set_cwd(resolved, st, thread);
 }
@@ -569,7 +577,8 @@ int chroot(const char* guest) {
   char host[kMax], resolved[kMax];
   struct stat st{};
   bool have_st = false;
-  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st)) return e;
+  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st,
+                           g_chroot.load(std::memory_order_acquire))) return e;
   if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
   if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
   size_t n = strlen(resolved);
@@ -582,12 +591,13 @@ int chroot(const char* guest) {
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out,
             const char* base, bool no_link_anywhere) {
   return resolve_impl(guest, follow_last, host_out, guest_out, base, no_link_anywhere,
-                      nullptr, nullptr);
+                      nullptr, nullptr, g_chroot.load(std::memory_order_acquire));
 }
 
 int resolve_stat(const char* guest, bool follow_last, char* host_out, struct stat* st_out,
                  bool* have_st, const char* base) {
-  return resolve_impl(guest, follow_last, host_out, nullptr, base, false, st_out, have_st);
+  return resolve_impl(guest, follow_last, host_out, nullptr, base, false, st_out, have_st,
+                      g_chroot.load(std::memory_order_acquire));
 }
 
 namespace {

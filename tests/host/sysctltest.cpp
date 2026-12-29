@@ -23,7 +23,12 @@
 #include "../../kernel/bsd_sysctl.cpp"
 
 namespace idroid::path {
-bool to_process_name(char*) { return true; }
+bool to_process_name(char* p) {
+  // As chroot("/jail") would: a real name inside the root becomes the process's name.
+  if (strncmp(p, "/jail/", 6) != 0) return true;
+  memmove(p, p + 5, strlen(p + 5) + 1);
+  return true;
+}
 }
 
 // Isolate the process lookup while retaining the real reply and copyin/copyout.
@@ -190,6 +195,27 @@ void check_procargs() {
   }
   for (uint64_t cap : {uint64_t{0}, uint64_t{4}, uint64_t{1048581}})
     check(query(42, cap).err == d::EINVAL_, "procargs invalid capacity");
+  {
+    // A path shortened to the process's root leaves its old tail behind it; the padding
+    // before the arguments must be NULs, not the rest of the real path.
+    snprintf(proc::executable, sizeof proc::executable, "/jail/bin/tool");
+    proc::kept_len = sizeof kArgs;
+    proc::kept_argc = 3;
+    memcpy(proc::kept_args, kArgs, sizeof kArgs);
+    memset(expected, 0, sizeof expected);
+    const int32_t argc = 3;
+    memcpy(expected, &argc, sizeof argc);
+    static const char kShown[] = "/bin/tool";
+    const size_t shown_len = sizeof kShown, at = 4 + ((shown_len + 7) & ~size_t{7});
+    memcpy(expected + 4, kShown, shown_len);
+    memcpy(expected + at, kArgs, sizeof kArgs);
+    const size_t need = at + sizeof kArgs + 1;
+    uint64_t size = sizeof out;
+    memset(out, 0xa5, sizeof out);
+    auto r = kern_procargs2(42, reinterpret_cast<uint64_t>(out), reinterpret_cast<uint64_t>(&size), 0);
+    check(!r.err && size == need && !memcmp(out, expected, need),
+          "procargs shortened path clears its old tail");
+  }
   for (int pid : {-1, 0, 43})
     check(query(pid, sizeof out).err == d::EINVAL_, "procargs missing process");
   proc::target.exited = true;
