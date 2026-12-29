@@ -22,6 +22,10 @@
 
 #include "../../kernel/bsd_sysctl.cpp"
 
+namespace idroid::path {
+bool to_process_name(char*) { return true; }
+}
+
 // Isolate the process lookup while retaining the real reply and copyin/copyout.
 namespace idroid::proc {
 // kern.idroid.packages and kern.idroid.tweaks read these (bsd_sysctl.cpp).

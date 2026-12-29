@@ -102,6 +102,8 @@ int resolve(const char* p, bool, char* out, char*, const char*, bool) {
   snprintf(out, path::kMax, "%s%s", g_root, p);
   return 0;
 }
+int resolve_real(const char* p, bool follow, char* out, char*) { return resolve(p, follow, out, nullptr, nullptr, false); }
+bool to_process_name(char*) { return true; }
 }  // namespace path
 
 namespace proc {

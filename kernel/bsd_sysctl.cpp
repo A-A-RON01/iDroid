@@ -872,6 +872,7 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
   size_t args = 0;
   if (!proc::exec_of(pid, data + 4, path::kMax, &kept, kept_args, sizeof kept_args, &args))
     return Sys::fail(d::EINVAL_);
+  path::to_process_name(data + 4);
   // XNU pads the path with NULs to a multiple of 8 bytes (none where its NUL ends one).
   const size_t at = 4 + ((strlen(data + 4) + 1 + 7) & ~size_t{7});
   memcpy(data + at, kept_args, args);

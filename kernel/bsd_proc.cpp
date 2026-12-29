@@ -438,6 +438,7 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           return copy_out(buf, cap, b, sizeof b);
         }
         case 11: {  // PROC_PIDPATHINFO: copies the NUL-terminated path and returns 0
+          path::to_process_name(target_path);
           size_t len = strlen(target_path) + 1;
           int32_t bufsize = static_cast<int32_t>(cap);
           if (bufsize < 0 || static_cast<size_t>(bufsize) < len) return Sys::fail(d::ENOMEM_);
@@ -571,10 +572,11 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           } else {
             proc::cwd_of(pid, gcwd, sizeof gcwd);
           }
-          snprintf(reinterpret_cast<char*>(b + 152), 1024, "%s", gcwd);
           char hcwd[path::kMax];
-          if (path::resolve(gcwd, true, hcwd) == 0) fill_stat(b, hcwd);
+          if (path::resolve_real(gcwd, true, hcwd) == 0) fill_stat(b, hcwd);
           else fill_stat(b, path::root());
+          path::to_process_name(gcwd);
+          snprintf(reinterpret_cast<char*>(b + 152), 1024, "%s", gcwd);
           snprintf(reinterpret_cast<char*>(b + 1176 + 152), 1024, "/");
           fill_stat(b + 1176, path::root());
           return copy_out(buf, cap, b, sizeof b);

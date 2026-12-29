@@ -1205,17 +1205,25 @@ int main() {
       check(10, path::chdir("/in") == 0);
       check(11, path::resolve("file", true, host) == 0 && !strcmp(host, expect));
       check(12, path::resolve("../in/file", true, host) == 0 && !strcmp(host, expect));
-      // An open file and directory are named as the process sees them, and a lookup
-      // under that directory stays inside the root.
+      // An open file and directory have real names, which to_process_name() turns into what
+      // the process sees, and a lookup under that directory stays inside the root.
       snprintf(expect, sizeof expect, "%s/jail/in/file", root);
       fd = open(expect, O_RDONLY);
-      check(13, fd >= 0 && path::fd_guest_path(fd, fdpath) == 0 && !strcmp(fdpath, "/in/file"));
+      check(13, fd >= 0 && path::fd_guest_path(fd, fdpath) == 0 && !strcmp(fdpath, "/jail/in/file") &&
+                    path::resolve_real(fdpath, true, host) == 0 && !strcmp(host, expect) &&
+                    path::to_process_name(fdpath) && !strcmp(fdpath, "/in/file"));
       if (fd >= 0) close(fd);
       snprintf(expect, sizeof expect, "%s/jail/in", root);
       fd = open(expect, O_RDONLY | O_DIRECTORY);
-      check(14, fd >= 0 && path::fd_guest_path(fd, fdpath) == 0 && !strcmp(fdpath, "/in"));
+      check(14, fd >= 0 && path::fd_guest_path(fd, fdpath) == 0 && !strcmp(fdpath, "/jail/in"));
       snprintf(expect, sizeof expect, "%s/jail/in/file", root);
       check(15, path::resolve("file", true, host, nullptr, fdpath) == 0 && !strcmp(host, expect));
+      check(16, path::resolve("../../in/file", true, host, nullptr, fdpath) == 0 && !strcmp(host, expect));
+      // What resolve() found has a real name too, and a file outside the root no other.
+      char real[path::kMax];
+      check(17, path::resolve("/abs", true, host, real) == 0 && !strcmp(real, "/jail/dir/file"));
+      strcpy(real, "/jailed");
+      check(18, !path::to_process_name(real) && !strcmp(real, "/jailed"));
       if (fd >= 0) close(fd);
       if (failed) {
         fprintf(stderr, "FAIL chroot path resolution (step %d)\n", failed);

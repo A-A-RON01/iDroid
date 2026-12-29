@@ -1169,7 +1169,7 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
   img.host_pid = getpid();
   img.fd = -1;
   char hp[path::kMax], canonical[path::kMax];
-  const bool resolved = path::resolve(gpath, true, hp, canonical) == 0;
+  const bool resolved = path::resolve_real(gpath, true, hp, canonical) == 0;
   // Match XNU's vn_getpath(p_textvp) so PROC_PIDPATHINFO and dyld executable_path agree
   // (e.g. both report /private/var/... instead of /var/...).
   const char* stored = resolved ? canonical : gpath;
@@ -1232,13 +1232,12 @@ bool parse_shebang(const char* buf, ssize_t n, std::vector<std::string>* words) 
   return !words->empty();
 }
 
-// XNU shell image activation: read the first line of the script at guest_path
+// XNU shell image activation: read the first line of the script at guest_path (a real name)
 // and split it on spaces and tabs. The first word is the interpreter and the rest
 // are its arguments. XNU permits one such interpreter activation, not recursive ones.
-bool read_shebang(const char* guest_path, std::vector<std::string>* words,
-                  const char* base = nullptr) {
+bool read_shebang(const char* guest_path, std::vector<std::string>* words) {
   char host[path::kMax];
-  if (path::resolve(guest_path, true, host, nullptr, base)) return false;
+  if (path::resolve_real(guest_path, true, host)) return false;
   int fd = open(host, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return false;
   char buf[kShebangRead];
@@ -1258,7 +1257,9 @@ static int validate_exec_image_impl(const char* path_in, const char* base) {
   snprintf(path_buf, sizeof path_buf, "%s", path_in);
   for (int depth = 0; depth < 2; ++depth) {
     char host_path[path::kMax];
-    int e = path::resolve(path_buf, true, host_path, nullptr, base);
+    // The image has been resolved already; its interpreter is named as the process sees it.
+    int e = depth == 0 ? path::resolve_real(path_buf, true, host_path)
+                       : path::resolve(path_buf, true, host_path, nullptr, base);
     if (e) return e;
     if (access(host_path, X_OK) != 0) return d::err(errno);
     int sfd = open(host_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -1434,8 +1435,8 @@ static void clear_assumed_identity();
   std::vector<std::string> shebang;
   if (read_shebang(path_buf, &shebang)) {
     std::string interpreter = shebang[0];
-    char host[path::kMax];
-    int resolve_error = path::resolve(interpreter.c_str(), true, host);
+    char host[path::kMax], canonical[path::kMax];
+    int resolve_error = path::resolve(interpreter.c_str(), true, host, canonical);
     int exec_error = resolve_error == 0 && access(host, X_OK) != 0 ? errno : 0;
     if ((resolve_error != 0 || exec_error != 0) && g_packages_enabled) {
       static constexpr const char* kRhRoot = "/private/var/containers/Bundle/Application/.jbroot-000114514191980C";
@@ -1447,7 +1448,7 @@ static void clear_assumed_identity();
         const std::string candidates[2] = {std::string(kRhRoot) + rel, std::string("/var/jb") + rel};
         for (const std::string& cand : candidates) {
           char fallback_host[path::kMax];
-          if (path::resolve(cand.c_str(), true, fallback_host) == 0 &&
+          if (path::resolve(cand.c_str(), true, fallback_host, canonical) == 0 &&
               access(fallback_host, X_OK) == 0) {
             interpreter = cand;
             shebang[0] = cand;
@@ -1475,7 +1476,7 @@ static void clear_assumed_identity();
     free(argv);
     argv = next;
     argc = new_argc;
-    snprintf(path_buf, sizeof path_buf, "%s", interpreter.c_str());
+    snprintf(path_buf, sizeof path_buf, "%s", canonical);
   }
 
   ipc::set_reclaim_buffer(0, 0);
@@ -1732,7 +1733,7 @@ static void clear_assumed_identity();
     // XNU clears per-thread assumed credentials (UT_SETUID / settid) on exec.
     clear_assumed_identity();
     char host_path[path::kMax], canonical_path[path::kMax];
-    if (path::resolve(resolved, true, host_path, canonical_path) == 0) {
+    if (path::resolve_real(resolved, true, host_path, canonical_path) == 0) {
       struct stat st;
       if (stat(host_path, &st) == 0) {
         idroid::darwin::apply_guest_mode(st, host_path, -1, true, true, true);
