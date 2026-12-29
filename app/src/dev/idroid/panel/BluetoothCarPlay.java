@@ -130,10 +130,31 @@ final class BluetoothCarPlay extends BroadcastReceiver {
     }
 
     private static boolean bonded(BluetoothSocket s) {
+        return bondRefusal(s) == null;
+    }
+
+    // Reads each Bluetooth value once so the refusal log matches the check that rejected the socket.
+    static String bondRefusal(BluetoothSocket s) {
         BluetoothDevice peer = s.getRemoteDevice();
-        return s.isConnected() && s.getConnectionType() == BluetoothSocket.TYPE_RFCOMM
-                && peer != null && peer.getBondState() == BluetoothDevice.BOND_BONDED
-                && (Build.VERSION.SDK_INT < 37 || peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR) != null);
+        boolean connected = s.isConnected();
+        if (!connected) return "bond check failed (connected=false)";
+        int type = s.getConnectionType();
+        if (type != BluetoothSocket.TYPE_RFCOMM) {
+            return "bond check failed (connected=true type=" + type + ")";
+        }
+        if (peer == null) return "bond check failed (connected=true type=" + type + " bondState=no-device)";
+        int state = peer.getBondState();
+        if (state != BluetoothDevice.BOND_BONDED) {
+            return "bond check failed (connected=true type=" + type + " bondState=" + state + ")";
+        }
+        if (Build.VERSION.SDK_INT >= 37) {
+            Object bredr = peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR);
+            if (bredr == null) {
+                return "bond check failed (connected=true type=" + type + " bondState=" + state
+                        + " getBondStatus(BREDR)=null)";
+            }
+        }
+        return null;
     }
 
     private void offer(BluetoothSocket socket) {
@@ -143,7 +164,10 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             if (!active()) refusal = "inquiry ended";
             else if (!acceptAllowed.getAsBoolean()) refusal = "panel is not in front";
             else if (!BluetoothLink.permitted(activity)) refusal = "Bluetooth permission not granted";
-            else if (!bonded(socket)) refusal = "bond check failed (" + describeBond(socket) + ")";
+            else {
+                String bondRefusal = bondRefusal(socket);
+                if (bondRefusal != null) refusal = bondRefusal;
+            }
             if (refusal == null) {
                 Session live = activeSession;
                 BluetoothDevice peer = socket.getRemoteDevice();
@@ -166,18 +190,6 @@ final class BluetoothCarPlay extends BroadcastReceiver {
             Log.w(TAG, "CarPlay connection check failed", unavailable);
         }
         release(socket);
-    }
-
-    private static String describeBond(BluetoothSocket socket) {
-        BluetoothDevice peer = socket.getRemoteDevice();
-        String bredr = "";
-        if (Build.VERSION.SDK_INT >= 37 && peer != null) {
-            bredr = " getBondStatus(BREDR)=" + peer.getBondStatus(BluetoothDevice.TRANSPORT_BREDR);
-        }
-        return "connected=" + socket.isConnected()
-                + " type=" + socket.getConnectionType()
-                + " bondState=" + (peer == null ? "no-device" : peer.getBondState())
-                + bredr;
     }
 
     // The scan worker can report just the incoming accessory. It never
