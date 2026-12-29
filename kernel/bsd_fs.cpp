@@ -3436,6 +3436,15 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_sync: *out = Sys::ok(); return true;
+    case B_chroot: {
+      // XNU chroot(2): only the super-user may move the root, and the name must be a
+      // directory once links are followed (ENOTDIR).
+      if (proc::cred().euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
+      if ((e = copy_in_path(a[0], gpath)) || (e = path::resolve(gpath, true, hp))) { *out = Sys::fail(e); return true; }
+      if (sandbox::host_path_denied(hp, false)) { *out = Sys::fail(d::EPERM_); return true; }
+      *out = (e = path::chroot(gpath)) ? Sys::fail(e) : Sys::ok();
+      return true;
+    }
     case B_chdir:
       if ((e = copy_in_path(a[0], gpath)) || (e = path::resolve(gpath, true, hp))) { *out = Sys::fail(e); return true; }
       if (sandbox::host_path_denied(hp, false)) { *out = Sys::fail(d::EPERM_); return true; }

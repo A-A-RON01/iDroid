@@ -144,6 +144,10 @@ const char* process_cwd();
 // (__pthread_chdir); returns 0 or a Darwin errno.
 int chdir(const char* guest, bool thread = false);
 int chdir_fd(int fd, bool thread = false);
+// Moves the process's root directory to the directory guest names (chroot(2)); returns 0
+// or a Darwin errno. Absolute names, ".." at the root and absolute link targets stay
+// inside it; the working directory is left where it was.
+int chroot(const char* guest);
 // As seen through /proc/self/fd. If supplied, sealed_host receives the
 // canonical host path only for a sealed system entry. Empty otherwise.
 int fd_guest_path(int fd, char* out, char* sealed_host = nullptr);

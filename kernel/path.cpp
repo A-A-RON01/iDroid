@@ -38,6 +38,11 @@ char g_cwd[kMax] = "/";
 // A thread's own working directory (__pthread_chdir, __pthread_fchdir), or empty: the
 // process's. Relative paths the thread names are taken from it while it has one.
 thread_local std::string t_cwd;
+// The process's root directory once chroot(2) moved it (a resolved guest path, never
+// ending in a slash), or empty while it is the guest's own "/". Absolute names, ".." and
+// absolute symbolic link targets stop there.
+char g_chroot[kMax];
+size_t g_chroot_len;
 
 // Appends component c (length n) to the guest path buffer p (length *len).
 bool append(char* p, size_t* len, const char* c, size_t n) {
@@ -53,6 +58,15 @@ void pop(char* p, size_t* len) {
   while (*len > 1 && p[*len - 1] != '/') --*len;
   if (*len > 1) --*len;
   p[*len] = 0;
+}
+
+// The path an open file has inside the chroot root: what the process would call it.
+void strip_chroot(char* guest) {
+  if (!g_chroot_len || strncmp(guest, g_chroot, g_chroot_len) != 0) return;
+  if (guest[g_chroot_len] == '/')
+    memmove(guest, guest + g_chroot_len, strlen(guest + g_chroot_len) + 1);
+  else if (guest[g_chroot_len] == 0)
+    strcpy(guest, "/");
 }
 
 bool to_host(const char* guest, char* host) {
@@ -307,7 +321,7 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   if (plen == 0) return darwin::ENOENT_;
   memcpy(pending, guest, plen);
   pending[plen] = 0;
-  if (g_direct_lookup && !no_link_anywhere &&
+  if (g_direct_lookup && !no_link_anywhere && !g_chroot_len &&
       direct_lookup(pending, plen, follow_last, tmp, st_out, have_st)) {
     if (guest_out) memcpy(guest_out, pending, plen + 1);
     memcpy(host_out, tmp, g_root_len + plen + 1);
@@ -328,7 +342,15 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
   }
   size_t olen;
   if (guest[0] == '/') {
-    out[0] = '/'; out[1] = 0; olen = 1;
+    olen = g_chroot_len ? g_chroot_len : 1;
+    memcpy(out, g_chroot_len ? g_chroot : "/", olen);
+    out[olen] = 0;
+  } else if (base && g_chroot_len) {
+    // An open directory's name (fd_guest_path) is a path inside the chroot root.
+    const char* tail = strcmp(base, "/") == 0 ? "" : base;
+    int n = snprintf(out, kMax, "%s%s", g_chroot, tail);
+    if (n < 0 || n >= static_cast<int>(kMax)) return darwin::ENAMETOOLONG_;
+    olen = static_cast<size_t>(n);
   } else {
     const char* b = base ? base : cwd();
     olen = strlen(b);
@@ -352,7 +374,19 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
       struct stat st;
       if (lstat(tmp, &st) != 0) return darwin::err(errno);
       if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
-      if (n == 2) pop(out, &olen);
+      if (n == 2) {
+        // ".." of the chroot root is the root itself.
+        const bool in_root = g_chroot_len && olen >= g_chroot_len && !memcmp(out, g_chroot, g_chroot_len) &&
+                             (olen == g_chroot_len || out[g_chroot_len] == '/');
+        if (!in_root || olen > g_chroot_len) {
+          pop(out, &olen);
+          if (in_root && olen < g_chroot_len) {
+            memcpy(out, g_chroot, g_chroot_len);
+            olen = g_chroot_len;
+            out[olen] = 0;
+          }
+        }
+      }
       pos = end;
       continue;
     }
@@ -444,8 +478,14 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
     memmove(pending + ln, pending + pos, rest + 1);
     memcpy(pending, link, ln);
     pos = 0;
-    if (link[0] == '/') { out[0] = '/'; out[1] = 0; olen = 1; }
-    else { olen = saved; out[olen] = 0; if (olen == 0) { out[0] = '/'; out[1] = 0; olen = 1; } }
+    if (link[0] == '/') {
+      olen = g_chroot_len ? g_chroot_len : 1;
+      memcpy(out, g_chroot_len ? g_chroot : "/", olen);
+      out[olen] = 0;
+    } else {
+      olen = saved; out[olen] = 0;
+      if (olen == 0) { out[0] = '/'; out[1] = 0; olen = 1; }
+    }
   }
   if (guest_out) memcpy(guest_out, out, olen + 1);
   // Device nodes are the host's (null, zero, random, urandom, tty, ...).
@@ -495,6 +535,7 @@ int fd_guest_path(int fd, char* out, char* sealed_host) {
     else
       sealed_host[0] = 0;
   }
+  if (rooted) strip_chroot(out);
   return 0;
 }
 
@@ -522,6 +563,30 @@ int chdir(const char* guest, bool thread) {
   if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st)) return e;
   if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
   return set_cwd(resolved, st, thread);
+}
+
+// chroot(2): moves the process's root to the directory guest names paths from now on.
+// The working directory stays where it was, as XNU leaves it (and a relative name can
+// still walk out of the root from there, as on any system). The caller's privilege is
+// the syscall's check.
+int chroot(const char* guest) {
+  char host[kMax], resolved[kMax];
+  struct stat st{};
+  bool have_st = false;
+  if (int e = resolve_impl(guest, true, host, resolved, nullptr, false, &st, &have_st)) return e;
+  if (!have_st && stat(host, &st) != 0) return darwin::err(errno);
+  if (!S_ISDIR(st.st_mode)) return darwin::ENOTDIR_;
+  size_t n = strlen(resolved);
+  while (n > 1 && resolved[n - 1] == '/') --n;
+  resolved[n] = 0;
+  if (n == 1) {  // "/": the guest's own root, no root of its own to keep
+    g_chroot[0] = 0;
+    g_chroot_len = 0;
+    return 0;
+  }
+  memcpy(g_chroot, resolved, n + 1);
+  g_chroot_len = n;
+  return 0;
 }
 
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out,
