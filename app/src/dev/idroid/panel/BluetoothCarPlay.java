@@ -138,7 +138,13 @@ final class BluetoothCarPlay extends BroadcastReceiver {
 
     private void offer(BluetoothSocket socket) {
         try {
-            if (active() && acceptAllowed.getAsBoolean() && BluetoothLink.permitted(activity) && bonded(socket)) {
+            // Decide once: the bond can finish while the refusal is being written out.
+            String refusal = null;
+            if (!active()) refusal = "inquiry ended";
+            else if (!acceptAllowed.getAsBoolean()) refusal = "panel is not in front";
+            else if (!BluetoothLink.permitted(activity)) refusal = "Bluetooth permission not granted";
+            else if (!bonded(socket)) refusal = "bond check failed (" + describeBond(socket) + ")";
+            if (refusal == null) {
                 Session live = activeSession;
                 BluetoothDevice peer = socket.getRemoteDevice();
                 if (live != null && peer != null && peer.equals(live.peer)) {
@@ -155,20 +161,11 @@ final class BluetoothCarPlay extends BroadcastReceiver {
                 Log.i(TAG, "CarPlay accessory offered");
                 return;
             }
-            Log.i(TAG, active()
-                    ? "CarPlay connection refused: " + rejection(socket)
-                    : "CarPlay connection refused: inquiry ended");
+            Log.i(TAG, "CarPlay connection refused: " + refusal);
         } catch (RuntimeException unavailable) {
             Log.w(TAG, "CarPlay connection check failed", unavailable);
         }
         release(socket);
-    }
-
-    private String rejection(BluetoothSocket socket) {
-        if (!acceptAllowed.getAsBoolean()) return "panel is not in front";
-        if (!BluetoothLink.permitted(activity)) return "Bluetooth permission not granted";
-        if (!bonded(socket)) return "bond check failed (" + describeBond(socket) + ")";
-        return "not accepted";
     }
 
     private static String describeBond(BluetoothSocket socket) {
