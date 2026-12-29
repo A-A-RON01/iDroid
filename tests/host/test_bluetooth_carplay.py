@@ -169,6 +169,12 @@ STUBS = {
         }
         public byte[] toByteArray() { return bytes.clone(); }
     """,
+    "android.util.Log": """
+        public static final java.util.List<String> lines = new java.util.ArrayList<>();
+        public static int i(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg, Throwable t) { lines.add(msg + ": " + t); return 0; }
+    """,
     "android.os.Build": "public static class VERSION { public static int SDK_INT = 36; }",
     "android.os.MessageQueue": """
         public interface OnFileDescriptorEventListener {
