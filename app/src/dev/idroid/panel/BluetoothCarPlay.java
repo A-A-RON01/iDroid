@@ -32,9 +32,9 @@ import java.util.function.BooleanSupplier;
 
 /** One foreground Classic inquiry, with an optional secure inbound Wireless iAP connection. */
 final class BluetoothCarPlay extends BroadcastReceiver {
-    // Device role of the Wireless iAP service observed on 24B156. The
-    // guest-facing accessory end uses the complementary UUID in BluetoothSink.
-    private static final UUID DEVICE = UUID.fromString("00000000-deca-fade-deca-deafdecacafe");
+    // Wireless iAP service class a CarPlay head unit searches for, matching the
+    // accessory UUID the guest-facing end expects in BluetoothSink.
+    private static final UUID DEVICE = UUID.fromString("00000000-deca-fade-deca-deafdecacaff");
     private static final long REATTACH_WINDOW_MS = 90_000L;
     private static final long PENDING_RETIRE_MS = 1_500L;
     private static volatile Session activeSession;

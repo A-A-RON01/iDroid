@@ -146,10 +146,12 @@ STUBS = {
         public static final int STATE_OFF = 10, STATE_ON = 12;
         public boolean enabled = true;
         public volatile BluetoothServerSocket lastServer;
+        public volatile java.util.UUID lastUuid;
         public volatile int listenCount;
         public boolean isEnabled() { return enabled; }
         public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name, java.util.UUID uuid) {
             ++listenCount;
+            lastUuid = uuid;
             lastServer = new BluetoothServerSocket();
             return lastServer;
         }
@@ -388,6 +390,9 @@ public class BluetoothCarPlaySessionTest {
         session.attachOwner();
         for (int i = 0; i < 200 && BluetoothLink.adapter.lastServer == null; ++i) Thread.sleep(5);
         check(BluetoothLink.adapter.lastServer != null, "reconnect listener starts after attachOwner");
+        check(java.util.UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
+                .equals(BluetoothLink.adapter.lastUuid),
+                "reconnect listener publishes the Wireless iAP UUID head units search for");
 
         // Open first RFCOMM port and consume the one-shot Wi-Fi handoff target (pendingSession=1).
         int[] disconnects = {0};
@@ -721,6 +726,9 @@ public class BluetoothCarPlaySessionTest {
         Handler.drain();
         for (int i = 0; i < 200 && BluetoothLink.adapter.lastServer == null; ++i) Thread.sleep(2);
         BluetoothServerSocket activeInqSrv = BluetoothLink.adapter.lastServer;
+        check(java.util.UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
+                .equals(BluetoothLink.adapter.lastUuid),
+                "inquiry listener publishes the Wireless iAP UUID head units search for");
         BluetoothSocket hotSock = new BluetoothSocket(car);
         hotSock.in = new ByteArrayInputStream(new byte[]{0x01});
         activeInqSrv.queue.offer(hotSock);
