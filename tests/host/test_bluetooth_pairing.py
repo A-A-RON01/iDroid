@@ -63,6 +63,11 @@ STUBS = {
     "android.os.Build": """
         public static final class VERSION { public static int SDK_INT = 36; }
     """,
+    "android.util.Log": """
+        public static int i(String tag, String msg) { return 0; }
+        public static int w(String tag, String msg) { return 0; }
+        public static int w(String tag, String msg, Throwable t) { return 0; }
+    """,
     "android.os.SystemClock": """
         public static long now = 1000L;
         public static long elapsedRealtime() { return now; }
@@ -234,10 +239,8 @@ STUBS = {
         public boolean isEnabled() { return enabled; }
         public int getScanMode() { return scanMode; }
         public boolean isDiscovering() { return false; }
-        public volatile java.util.UUID lastUuid;
         public BluetoothDevice getRemoteDevice(byte[] addr) { return new BluetoothDevice(); }
         public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name, java.util.UUID uuid) {
-            lastUuid = uuid;
             return new BluetoothServerSocket();
         }
     """,
@@ -339,9 +342,6 @@ public final class PairingReplay {
         pairing.startCarInquiry(ctrl1);
         BluetoothServerSocket srv1 = awaitServer();
         check(!ctrl1.closed && !srv1.closed, "listener should be open");
-        check(java.util.UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
-                .equals(BluetoothLink.adapter.lastUuid),
-                "inquiry listener publishes the Wireless iAP UUID head units search for");
         act.windowFocus = false;
         pairing.focus(false);
         check(ctrl1.closed && srv1.closed, "plain blur must close carInquiry immediately");

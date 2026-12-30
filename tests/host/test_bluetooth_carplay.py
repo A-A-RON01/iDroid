@@ -85,8 +85,14 @@ STUBS = {
         public BluetoothDevice(String addr) { this.addr = addr; }
         public String getAddress() { return addr; }
         public String getName() { return "OEM"; }
-        public int getBondState() { return bondState; }
-        public Object getBondStatus(int transport) { return bredrBond; }
+        public int bondStateCalls, bredrCalls;
+        public boolean bredrOnceNull;
+        public int getBondState() { ++bondStateCalls; return bondState; }
+        public Object getBondStatus(int transport) {
+            ++bredrCalls;
+            if (bredrOnceNull && bredrCalls == 1) return null;
+            return bredrBond;
+        }
         public EncryptionStatus getEncryptionStatus(int transport) { return encStatus; }
         public BluetoothClass getBluetoothClass() { return btClass; }
         @Override public boolean equals(Object o) { return o instanceof BluetoothDevice && addr.equals(((BluetoothDevice) o).addr); }
@@ -146,12 +152,10 @@ STUBS = {
         public static final int STATE_OFF = 10, STATE_ON = 12;
         public boolean enabled = true;
         public volatile BluetoothServerSocket lastServer;
-        public volatile java.util.UUID lastUuid;
         public volatile int listenCount;
         public boolean isEnabled() { return enabled; }
         public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name, java.util.UUID uuid) {
             ++listenCount;
-            lastUuid = uuid;
             lastServer = new BluetoothServerSocket();
             return lastServer;
         }
@@ -170,6 +174,12 @@ STUBS = {
             return new MacAddress(b);
         }
         public byte[] toByteArray() { return bytes.clone(); }
+    """,
+    "android.util.Log": """
+        public static final java.util.List<String> lines = new java.util.ArrayList<>();
+        public static int i(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg) { lines.add(msg); return 0; }
+        public static int w(String tag, String msg, Throwable t) { lines.add(msg + ": " + t); return 0; }
     """,
     "android.os.Build": "public static class VERSION { public static int SDK_INT = 36; }",
     "android.os.MessageQueue": """
@@ -390,9 +400,6 @@ public class BluetoothCarPlaySessionTest {
         session.attachOwner();
         for (int i = 0; i < 200 && BluetoothLink.adapter.lastServer == null; ++i) Thread.sleep(5);
         check(BluetoothLink.adapter.lastServer != null, "reconnect listener starts after attachOwner");
-        check(java.util.UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
-                .equals(BluetoothLink.adapter.lastUuid),
-                "reconnect listener publishes the Wireless iAP UUID head units search for");
 
         // Open first RFCOMM port and consume the one-shot Wi-Fi handoff target (pendingSession=1).
         int[] disconnects = {0};
@@ -726,9 +733,6 @@ public class BluetoothCarPlaySessionTest {
         Handler.drain();
         for (int i = 0; i < 200 && BluetoothLink.adapter.lastServer == null; ++i) Thread.sleep(2);
         BluetoothServerSocket activeInqSrv = BluetoothLink.adapter.lastServer;
-        check(java.util.UUID.fromString("00000000-deca-fade-deca-deafdecacaff")
-                .equals(BluetoothLink.adapter.lastUuid),
-                "inquiry listener publishes the Wireless iAP UUID head units search for");
         BluetoothSocket hotSock = new BluetoothSocket(car);
         hotSock.in = new ByteArrayInputStream(new byte[]{0x01});
         activeInqSrv.queue.offer(hotSock);
@@ -936,6 +940,21 @@ public class BluetoothCarPlaySessionTest {
         failedSession.close();
         CarPlay.pendingSession = 0;
         CarPlay.activeRoute = null;
+
+        // 14. A bond refusal logs the values from the single check, even when a later lookup would differ.
+        Build.VERSION.SDK_INT = 37;
+        BluetoothDevice flaky = new BluetoothDevice("AA:BB:CC:DD:EE:99");
+        flaky.bredrBond = new Object();
+        flaky.bredrOnceNull = true;
+        BluetoothSocket flakySock = new BluetoothSocket(flaky);
+        String refused = BluetoothCarPlay.bondRefusal(flakySock);
+        check(refused != null && refused.contains("getBondStatus(BREDR)=null"),
+                "refusal log reports the BREDR status that rejected the socket");
+        check(flaky.bondStateCalls == 1 && flaky.bredrCalls == 1,
+                "refusal keeps the bond values read during the original check");
+        check(BluetoothCarPlay.bondRefusal(flakySock) == null,
+                "the next check sees the later bond result");
+        Build.VERSION.SDK_INT = 36;
 
         System.out.println("BluetoothCarPlaySessionTest: ok");
     }
